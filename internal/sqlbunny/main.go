@@ -116,5 +116,19 @@ func main() {
 			// internal/bot/bot.go.
 			Field("ci_check_due_at", "time", Null, Index),
 		),
+
+		// A notice (see internal/bot/repoconfig.go) an author has been told
+		// about, or didn't need to be because they were welcomed after it was
+		// added. Keyed per owner rather than per repo, so an org-wide notice
+		// reaches each contributor once no matter how many repos they open PRs
+		// on.
+		Model("contributor_notice",
+			Field("owner", "string"),
+			Field("author", "string"),
+			Field("notice_id", "string"),
+			PrimaryKey("owner", "author", "notice_id"),
+
+			Field("notified_at", "time"),
+		),
 	)
 }

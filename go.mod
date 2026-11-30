@@ -13,6 +13,7 @@ require (
 	github.com/sirupsen/logrus v1.9.4
 	github.com/sqlbunny/errors v0.0.0-20240412190848-de27f7820cce
 	github.com/sqlbunny/sqlbunny v0.0.0-20260720214845-7c047c832fb0
+	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require (

@@ -160,8 +160,9 @@ func (b *Bot) handlePullRequest(ctx context.Context, e *gh.PullRequestEvent) err
 	return b.reconcile(ctx, pr)
 }
 
-// greet posts the welcome and/or draft notice. Both go in a single comment when
-// both apply, so a first-time contributor opening a draft isn't greeted twice.
+// greet posts the welcome or any notices the author hasn't seen, and the draft
+// notice. They all go in a single comment, so a first-time contributor opening
+// a draft isn't greeted twice.
 func (b *Bot) greet(ctx context.Context, repo *models.Repo, pr *models.PullRequest, ghpr *gh.PullRequest) error {
 	if isBot(ghpr.GetUser()) {
 		return nil
@@ -171,17 +172,48 @@ func (b *Bot) greet(ctx context.Context, repo *models.Repo, pr *models.PullReque
 		parts   []string
 		welcome bool
 		draft   bool
+		// Notices to record as seen once the comment is posted. For a
+		// first-time contributor that's all of them, unposted: the welcome
+		// points them at the current state of things already.
+		notices []Notice
 	)
 
+	// A redelivered `opened` for a PR already welcomed has nothing more to
+	// say. One from a returning contributor goes through again, but by then
+	// its notices are recorded as seen.
 	if !pr.WelcomedAt.Valid {
 		first, err := b.isFirstPR(ctx, repo, pr)
 		if err != nil {
-			// Search is flaky and rate-limited; a missed welcome is better than
-			// a wrong one, and better than dropping the draft notice too.
+			// Search is flaky and rate-limited; a missed welcome or notice is
+			// better than a wrong one, and better than dropping the draft
+			// notice too. A returning contributor gets the notices on their
+			// next PR.
 			log.Errorf(ctx, "first-PR check failed", log.Fields{"err": errors.StackTrace(err)})
-		} else if first {
-			parts = append(parts, b.welcomeText(pr.Author))
-			welcome = true
+		} else {
+			config := b.loadRepoConfig(ctx, repo)
+			if first {
+				parts = append(parts, b.welcomeText(ctx, repo, config, pr.Author))
+				welcome = true
+				notices = config.Notices
+			} else {
+				unseen, err := unseenNotices(ctx, repo.Owner, pr.Author, config.Notices)
+				if err != nil {
+					return err
+				}
+				for _, n := range unseen {
+					text, err := renderTemplate(n.Message, templateData{Author: pr.Author})
+					if err != nil {
+						// Can't happen, parseConfig did a trial render.
+						log.Errorf(ctx, "rendering notice failed", log.Fields{
+							"notice": n.ID,
+							"err":    errors.StackTrace(err),
+						})
+						continue
+					}
+					parts = append(parts, text)
+					notices = append(notices, n)
+				}
+			}
 		}
 	}
 
@@ -206,7 +238,7 @@ func (b *Bot) greet(ctx context.Context, repo *models.Repo, pr *models.PullReque
 	if draft {
 		pr.DraftNotifiedAt = null.TimeFrom(now)
 	}
-	return nil
+	return markNoticesSeen(ctx, repo.Owner, pr.Author, notices)
 }
 
 // handleStatus reacts to old-style commit statuses, the way embassy's CI

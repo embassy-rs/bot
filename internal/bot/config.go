@@ -10,8 +10,6 @@ type Config struct {
 	// Where the review queue page is served from. Used in comment bodies.
 	PublicURL string `envconfig:"PUBLIC_URL" default:"http://localhost:3000"`
 
-	ContributorGuideURL string `envconfig:"CONTRIBUTOR_GUIDE_URL" default:"https://github.com/embassy-rs/embassy/blob/main/CONTRIBUTING.md"`
-
 	// How long a PR gets to stop being red, counted from CI going red, before we
 	// point out that it is.
 	CIGracePeriod time.Duration `envconfig:"CI_GRACE_PERIOD" default:"1h"`
