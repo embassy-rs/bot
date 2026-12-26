@@ -95,8 +95,9 @@ func (b *Bot) runCICheck(ctx context.Context, pr *models.PullRequest) error {
 	return b.reconcile(ctx, pr)
 }
 
-// SyncRepo pulls in the repo's currently-open PRs. Used when the app is
-// installed on a repo, and by the `sync` command to recover from missed events.
+// SyncRepo pulls in the repo's currently-open PRs, and closes the ones we still
+// have as open but aren't anymore. Used when the app is installed on a repo, and
+// by the `sync` command to recover from missed events.
 //
 // Backfilled PRs deliberately get no ci_check_due_at: the grace period is meant
 // to catch a PR we watched go red, not to nag every red PR in the backlog the
@@ -112,6 +113,7 @@ func (b *Bot) SyncRepo(ctx context.Context, repo *models.Repo) error {
 		ListOptions: gh.ListOptions{PerPage: 100},
 	}
 
+	seen := make(map[int64]struct{})
 	for {
 		ghprs, resp, err := client.PullRequests.List(ctx, repo.Owner, repo.Name, opts)
 		if err != nil {
@@ -119,6 +121,7 @@ func (b *Bot) SyncRepo(ctx context.Context, repo *models.Repo) error {
 		}
 
 		for _, ghpr := range ghprs {
+			seen[int64(ghpr.GetNumber())] = struct{}{}
 			err := b.syncPR(ctx, repo, ghpr)
 			if err != nil {
 				return err
@@ -131,7 +134,43 @@ func (b *Bot) SyncRepo(ctx context.Context, repo *models.Repo) error {
 		opts.Page = resp.NextPage
 	}
 
+	err = b.syncMissing(ctx, client, repo, seen)
+	if err != nil {
+		return err
+	}
+
 	log.Infof(ctx, "synced repo", log.Fields{"repo": repo.Owner + "/" + repo.Name})
+	return nil
+}
+
+// syncMissing refreshes the PRs we have as open that weren't in GitHub's list of
+// open ones, normally because we missed the event that closed them.
+//
+// Each is re-read rather than assumed closed: a PR closing while the list is
+// being paged through shifts the rest up, so an open one can slip between pages.
+func (b *Bot) syncMissing(ctx context.Context, client *gh.Client, repo *models.Repo, seen map[int64]struct{}) error {
+	prs, err := models.PullRequests(
+		qm.Where("repo_id = ? and state = ?", repo.ID, models.PRStates.Open),
+	).All(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, pr := range prs {
+		_, ok := seen[pr.Number]
+		if ok {
+			continue
+		}
+
+		ghpr, _, err := client.PullRequests.Get(ctx, repo.Owner, repo.Name, int(pr.Number))
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		err = b.syncPR(ctx, repo, ghpr)
+		if err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
